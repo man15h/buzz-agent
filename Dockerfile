@@ -13,6 +13,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG BUZZ_REF
 WORKDIR /build
 RUN git clone --depth 1 --branch "${BUZZ_REF}" https://github.com/block/buzz .
+# buzz-acp asks for ACP protocol v2 but only speaks v1: a v2 `session/prompt`
+# reply has no `stopReason`, which it rejects on every turn. Adapters up to
+# claude-agent-acp 0.94.0 negotiated down to v1 anyway; 0.95.0+ answer v2.
+# Upstream deleted buzz-acp from main, so there is no fix to follow; the patch
+# asks for v1, which is what agents here have always run.
+COPY patches/ /patches/
+RUN git apply /patches/*.patch
 # buzz-acp = the agent harness; buzz (buzz-cli) = client CLI used at startup to
 # self-join open channels / open a DM to the owner (bootstrap in entrypoint.sh).
 RUN cargo build --release --locked -p buzz-acp -p buzz-cli --bin buzz-acp --bin buzz \
@@ -44,12 +51,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # the diff to explain it. Bump ACP_VERSION on purpose, and check
 # `claude-agent-acp` still accepts your default model afterwards.
 # Claude Code floats because we want current.
-# Held at 0.94.0: 0.95.0+ breaks buzz-acp's v2 initialize. From 0.95.0 the
-# adapter validates protocolVersion 2 against the real v2 schema, which wants
-# `info` where buzz-acp (desktop-v0.5.28) sends `clientInfo`, and every agent
-# fails to start with -32602 Invalid params. Don't bump past 0.94 until Buzz
-# fixes it upstream; pipe buzz-acp's initialize into a candidate first.
-ARG ACP_VERSION=0.94.0
+# 0.95.0+ reject buzz-acp's v2 initialize (-32602, `info` vs `clientInfo`) and
+# would break every turn if it passed; patches/ makes buzz-acp ask for v1
+# instead. Before a bump, run scripts/acp-replay.py (initialize, session/new,
+# one prompt) against the candidate.
+ARG ACP_VERSION=0.117.1
 RUN npm install -g "@agentclientprotocol/claude-agent-acp@${ACP_VERSION}" @anthropic-ai/claude-code
 # Two Claude Code binaries ship, so the build log records both: the floating
 # global CLI, and the adapter's bundled SDK binary — the one buzz-acp actually

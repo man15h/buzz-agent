@@ -30,6 +30,7 @@ a native arm64 job rather than emulating.
 | Knob | Pins |
 | --- | --- |
 | `ARG BUZZ_REF` | the Rust side — `buzz-acp` and `buzz`, compiled from `block/buzz` |
+| `patches/` | local fixes applied to the `block/buzz` checkout before the build; today one, which makes `buzz-acp` ask for ACP v1 (upstream no longer has `buzz-acp` to fix) |
 | `ARG ACP_VERSION` | `@agentclientprotocol/claude-agent-acp`, which decides the accepted `BUZZ_ACP_MODEL` values |
 | `ARG GROK_VERSION` + `ARG GROK_SHA256` | Grok Build, the static binary from `https://x.ai/cli/grok-<version>-linux-x86_64`; the installer script is not used because it pins neither |
 | nothing | `@anthropic-ai/claude-code` — floats to latest on every build, on purpose |
