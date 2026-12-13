@@ -8,6 +8,7 @@ on:
     paths:
       - "Dockerfile"
       - "entrypoint.sh"
+      - "patches/**"
       - ".github/workflows/build.yml"
 
 # One release at a time, so two merges can't claim the same version.
