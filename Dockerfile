@@ -17,7 +17,10 @@ RUN git clone --depth 1 --branch "${BUZZ_REF}" https://github.com/block/buzz .
 # reply has no `stopReason`, which it rejects on every turn. Adapters up to
 # claude-agent-acp 0.94.0 negotiated down to v1 anyway; 0.95.0+ answer v2.
 # Upstream deleted buzz-acp from main, so there is no fix to follow; the patch
-# asks for v1, which is what agents here have always run.
+# asks for v1, which is what agents here have always run. It is shared by every
+# runtime: Grok Build 1.0.70 answers v1 to both versions, so a Grok agent
+# loses nothing. Another adapter that used to answer v2 would now get its
+# standing instructions in the first prompt instead of in session/new.
 COPY patches/ /patches/
 RUN git apply /patches/*.patch
 # buzz-acp = the agent harness; buzz (buzz-cli) = client CLI used at startup to
