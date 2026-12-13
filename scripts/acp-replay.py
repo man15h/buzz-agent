@@ -2,14 +2,16 @@
 """Replay buzz-acp's request shapes against a claude-agent-acp build.
 
 Sends what buzz-acp sends on a turn: initialize, session/new, the model
-switch if the model is offered, and one session/prompt. Exits 0 only when
-the prompt ends with stopReason end_turn.
+switch if the model is offered, the permission mode (bypassPermissions,
+buzz-acp's default), and one session/prompt. Exits 0 only when the mode is
+applied and the prompt ends with stopReason end_turn. Run it as a non-root
+user: as root the adapter does not offer bypassPermissions.
 
     acp-replay.py <adapter dist/index.js> [--model M] [--protocol-version N]
 
 The adapter's stderr goes to /tmp/acp-replay.stderr.
 """
-import argparse, json, select, subprocess, sys, time
+import argparse, json, subprocess, sys, threading
 
 ap = argparse.ArgumentParser()
 ap.add_argument("entry")
@@ -38,35 +40,40 @@ def send(method, params):
 
 
 def wait(req_id, timeout=240):
-    end, updates = time.time() + timeout, 0
-    while time.time() < end:
-        if not select.select([proc.stdout], [], [], 1)[0]:
-            continue
-        line = proc.stdout.readline()
-        if not line:
-            sys.exit("adapter closed stdout")
-        msg = json.loads(line)
-        if msg.get("id") == req_id and "method" not in msg:
-            if updates:
-                print(f"  ({updates} session/update notifications)")
-            print("←", short(msg, 600))
-            if "error" in msg:
-                sys.exit("FAIL: request %d returned an error" % req_id)
-            return msg["result"]
-        if "method" in msg and "id" in msg:
-            # Agent→client request (permissions, fs): refuse, the test needs none.
-            print("← request", short(msg, 200))
-            proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"],
-                                         "error": {"code": -32601, "message": "not supported"}}) + "\n")
-            proc.stdin.flush()
-        elif msg.get("method") == "session/update":
-            updates += 1
-            update = msg["params"]["update"]
-            if update.get("sessionUpdate") == "agent_message_chunk":
-                print("  chunk:", short(update.get("content"), 200))
-        else:
-            print("← notification", short(msg, 200))
-    sys.exit("FAIL: request %d timed out" % req_id)
+    # Blocking readline; the timer kills the adapter, which ends the read with EOF.
+    timed_out = threading.Event()
+    timer = threading.Timer(timeout, lambda: (timed_out.set(), proc.kill()))
+    timer.start()
+    updates = 0
+    try:
+        while True:
+            line = proc.stdout.readline()
+            if not line:
+                sys.exit("FAIL: request %d timed out" % req_id if timed_out.is_set()
+                         else "FAIL: adapter closed stdout")
+            msg = json.loads(line)
+            if msg.get("id") == req_id and "method" not in msg:
+                if updates:
+                    print(f"  ({updates} session/update notifications)")
+                print("←", short(msg, 600))
+                if "error" in msg:
+                    sys.exit("FAIL: request %d returned an error" % req_id)
+                return msg["result"]
+            if "method" in msg and "id" in msg:
+                # Agent→client request (permissions, fs): refuse, the test needs none.
+                print("← request", short(msg, 200))
+                proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"],
+                                             "error": {"code": -32601, "message": "not supported"}}) + "\n")
+                proc.stdin.flush()
+            elif msg.get("method") == "session/update":
+                updates += 1
+                update = msg["params"]["update"]
+                if update.get("sessionUpdate") == "agent_message_chunk":
+                    print("  chunk:", short(update.get("content"), 200))
+            else:
+                print("← notification", short(msg, 200))
+    finally:
+        timer.cancel()
 
 
 caps = {"auth": {"terminal": True},
@@ -84,6 +91,17 @@ for opt in res.get("configOptions") or []:
         break
 else:
     print(f"model switch: {args.model!r} not offered, adapter default kept")
+modes = res.get("modes") or {}
+mode_ids = [m.get("id") for m in modes.get("availableModes") or []]
+print(f"modes: current {modes.get('currentModeId')!r}, available {mode_ids}")
+if "bypassPermissions" not in mode_ids:
+    sys.exit("FAIL: bypassPermissions not offered, buzz-acp would leave the session in "
+             f"{modes.get('currentModeId')!r} (running as root?)")
+res = wait(send("session/set_config_option", {"sessionId": sid, "configId": "mode", "value": "bypassPermissions"}))
+mode_now = next((o.get("currentValue") for o in res.get("configOptions") or [] if o.get("id") == "mode"), None)
+print(f"mode after set: {mode_now!r}")
+if mode_now != "bypassPermissions":
+    sys.exit("FAIL: mode not applied")
 res = wait(send("session/prompt", {"sessionId": sid,
                                    "prompt": [{"type": "text", "text": "Reply with exactly the word: pong"}]}))
 proc.terminate()
