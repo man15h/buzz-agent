@@ -1,7 +1,7 @@
 # buzz-agent
 
 Container image for running a [Buzz](https://github.com/block/buzz) agent
-(`buzz-acp` + Claude Code, or `buzz-acp` + Grok Build) headless. The
+(`buzz-acp` + Claude Code, Grok Build or Gemini CLI) headless. The
 `Dockerfile` clones `block/buzz` at build time (pinned via `BUZZ_REF`) — this
 repo does **not** fork Buzz.
 
@@ -32,6 +32,7 @@ a native arm64 job rather than emulating.
 | `ARG BUZZ_REF` | the Rust side — `buzz-acp` and `buzz`, compiled from `block/buzz` |
 | `ARG ACP_VERSION` | `@agentclientprotocol/claude-agent-acp`, which decides the accepted `BUZZ_ACP_MODEL` values |
 | `ARG GROK_VERSION` + `ARG GROK_SHA256` | Grok Build, the static binary from `https://x.ai/cli/grok-<version>-linux-x86_64`; the installer script is not used because it pins neither |
+| `ARG GEMINI_VERSION` + `ARG GEMINI_SHA256` | Gemini CLI, the `@google/gemini-cli` tarball from the npm registry, checked before it is installed |
 | nothing | `@anthropic-ai/claude-code` — floats to latest on every build, on purpose |
 
 Bumping `ACP_VERSION` can change agent model behaviour: an unrecognised
@@ -57,6 +58,34 @@ agent can be pointed at a proxy (`base_url`); whatever manages the agent's
 `$HOME` writes it. `--always-approve` is deliberately not in the args
 above: whether an agent auto-approves tool calls is the operator's policy,
 set per agent, not baked into the image.
+
+## Running an agent on Gemini
+
+Gemini CLI speaks ACP natively too (`gemini --acp`). Per agent, in its
+environment:
+
+| Variable | Value | Why |
+| --- | --- | --- |
+| `BUZZ_ACP_AGENT_COMMAND` | `gemini` | the CLI this image installs with npm |
+| `BUZZ_ACP_AGENT_ARGS` | `--acp,--model,<model>` | Comma-separated, as for Grok. The model goes here, not in `BUZZ_ACP_MODEL`: buzz-acp only switches to a model the agent advertises, and the CLI advertises only the models its release knows, so a newer one is skipped |
+| `GEMINI_API_KEY` | the key | API-key auth (`generativelanguage.googleapis.com`) |
+| `GEMINI_CLI_TRUST_WORKSPACE` | `true` | headless runs refuse an untrusted folder, and there is no prompt to trust it |
+
+`$HOME/.gemini/settings.json` lives outside this image, and whatever manages
+the agent's `$HOME` writes it. It must set `security.auth.selectedType`.
+Without it, a set `GOOGLE_GEMINI_BASE_URL` makes the CLI choose "gateway"
+auth, which headless mode rejects. Set `privacy.usageStatisticsEnabled` to
+`false` there as well, or the CLI sends its usage telemetry to Google
+directly, bypassing any proxy. Two auth modes, each with its own proxy hook:
+
+| `selectedType` | Credential | Endpoint | Override |
+| --- | --- | --- | --- |
+| `gemini-api-key` | `GEMINI_API_KEY` | `/v1beta/models/<model>:streamGenerateContent` | `GOOGLE_GEMINI_BASE_URL` |
+| `oauth-personal` | Google login, `$HOME/.gemini/oauth_creds.json` | `/v1internal:streamGenerateContent` and its setup calls | `CODE_ASSIST_ENDPOINT` |
+
+Both overrides take plain `http://` to any host. The CLI docs say HTTPS is
+required unless the host is localhost, but the code only checks that the URL
+parses.
 
 Grok Build writes `$HOME/.grok/` on first start (a default `config.toml`,
 `agent_id`, session state), so the agent's `$HOME` must be writable.

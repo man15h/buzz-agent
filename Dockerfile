@@ -1,6 +1,6 @@
 # Headless Buzz agent: buzz-acp + buzz CLI (built from source) + Claude Code,
-# plus Grok Build for agents that run on xAI. Works in its own checkout under
-# /workspace.
+# plus Grok Build and Gemini CLI for agents that run on xAI or Google. Works
+# in its own checkout under /workspace.
 ARG BUZZ_REF=desktop-v0.5.28
 
 # Rust 1.95 to match Buzz's rust-toolchain.toml (channel = "1.95.0" at
@@ -22,9 +22,9 @@ FROM node:24.22.2-bookworm-slim
 # Runtime toolset so agents can do real work: shell tooling, python, build
 # tools, ssh git remotes, plus the Chromium/Playwright runtime libs + fonts and
 # bubblewrap (Claude Code sandbox). Everything here has a caller in
-# entrypoint.sh, buzz-acp, the Claude
-# Code binary or Grok Build, or is agent-shell tooling kept on purpose; wget,
-# zip and rsync had neither and were dropped.
+# entrypoint.sh, buzz-acp, the Claude Code binary, Grok Build or Gemini CLI,
+# or is agent-shell tooling kept on purpose; wget, zip and rsync had neither
+# and were dropped.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates libssl3 git tini gosu \
       curl jq ripgrep less procps unzip openssh-client \
@@ -76,6 +76,21 @@ RUN curl -fsSL --connect-timeout 10 -o /usr/local/bin/grok \
     && echo "${GROK_SHA256}  /usr/local/bin/grok" | sha256sum -c - \
     && chmod 0755 /usr/local/bin/grok \
     && grok --version
+# Gemini CLI: Google's coding agent, which also speaks ACP natively over stdio
+# (`gemini --acp`) — an agent picks it with BUZZ_ACP_AGENT_COMMAND=gemini.
+# Installed from the npm tarball rather than by package name so the checksum
+# can be checked before npm sees it; the tarball is a self-contained bundle
+# whose only dependencies are optional, exact-pinned natives (node-pty,
+# keytar). The checksum was taken from the registry download. Bump the two
+# together. Auto-update runs only in the interactive UI, never under --acp.
+ARG GEMINI_VERSION=0.74.1
+ARG GEMINI_SHA256=12d15ca4ec5e94022ef7a82ea18328beb3c785d3cdb5fc1c42504f84bf2ae412
+RUN curl -fsSL --connect-timeout 10 -o /tmp/gemini-cli.tgz \
+      "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-${GEMINI_VERSION}.tgz" \
+    && echo "${GEMINI_SHA256}  /tmp/gemini-cli.tgz" | sha256sum -c - \
+    && npm install -g /tmp/gemini-cli.tgz \
+    && rm /tmp/gemini-cli.tgz \
+    && gemini --version
 COPY --from=builder /build/target/release/buzz-acp /usr/local/bin/buzz-acp
 COPY --from=builder /build/target/release/buzz /usr/local/bin/buzz
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
