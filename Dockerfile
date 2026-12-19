@@ -59,7 +59,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # instead. Before a bump, run scripts/acp-replay.py (initialize, session/new,
 # one prompt) against the candidate.
 ARG ACP_VERSION=0.117.1
-RUN npm install -g "@agentclientprotocol/claude-agent-acp@${ACP_VERSION}" @anthropic-ai/claude-code
+# npm's download cache (/root/.npm/_cacache) is read by nothing after the
+# build, so each npm install cleans it in its own RUN: a later RUN would not
+# shrink the layer.
+RUN npm install -g "@agentclientprotocol/claude-agent-acp@${ACP_VERSION}" @anthropic-ai/claude-code \
+    && npm cache clean --force
 # Two Claude Code binaries ship, so the build log records both: the floating
 # global CLI, and the adapter's bundled SDK binary — the one buzz-acp actually
 # executes (pinned transitively by ACP_VERSION). The second line is the version
@@ -98,6 +102,7 @@ RUN curl -fsSL --connect-timeout 10 -o /tmp/gemini-cli.tgz \
       "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-${GEMINI_VERSION}.tgz" \
     && echo "${GEMINI_SHA256}  /tmp/gemini-cli.tgz" | sha256sum -c - \
     && npm install -g /tmp/gemini-cli.tgz \
+    && npm cache clean --force \
     && rm /tmp/gemini-cli.tgz \
     && gemini --version
 COPY --from=builder /build/target/release/buzz-acp /usr/local/bin/buzz-acp
