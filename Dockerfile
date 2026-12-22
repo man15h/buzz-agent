@@ -58,7 +58,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # would break every turn if it passed; patches/ makes buzz-acp ask for v1
 # instead. Before a bump, run scripts/acp-replay.py (initialize, session/new,
 # one prompt) against the candidate.
-ARG ACP_VERSION=0.117.1
+ARG ACP_VERSION=0.119.2
 # npm's download cache (/root/.npm/_cacache) is read by nothing after the
 # build, so each npm install cleans it in its own RUN: a later RUN would not
 # shrink the layer.
